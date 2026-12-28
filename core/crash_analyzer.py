@@ -334,6 +334,116 @@ def _load_monitoring(
     }
 
 
+def _build_incident_timeline(
+    windows_events: list[dict[str, Any]],
+    monitoring: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build a unified chronological timeline from existing evidence."""
+
+    timeline: list[dict[str, Any]] = []
+
+    # Windows Event Log records
+    for event in windows_events:
+        timestamp = float(event["occurred_at"])
+
+        timeline.append({
+            "timestamp": timestamp,
+            "timestamp_utc": _iso(timestamp),
+            "source": "windows_event_log",
+            "event_type": event["category"],
+            "title": event["title"],
+            "description": event["explanation"],
+            "details": {
+                "channel": event["channel"],
+                "provider": event["provider"],
+                "event_id": event["event_id"],
+                "record_id": event["record_id"],
+                "level": event["level"],
+                "evidence": event["evidence_data"],
+            },
+        })
+
+    # Monitoring sensor collection samples
+    for sample in monitoring["samples"]:
+        timestamp = float(sample["collected_at"])
+
+        timeline.append({
+            "timestamp": timestamp,
+            "timestamp_utc": _iso(timestamp),
+            "source": "monitoring",
+            "event_type": "sensor_sample",
+            "title": f"Sensor collection: {sample['provider']}",
+            "description": (
+                f"Monitoring collection completed with status "
+                f"{sample['status']}."
+            ),
+            "details": {
+                "session_id": sample["session_id"],
+                "sequence": sample["sequence"],
+                "provider": sample["provider"],
+                "status": sample["status"],
+                "payload": sample["payload"],
+            },
+        })
+
+    # Individual monitoring metrics
+    for metric in monitoring["metrics"]:
+        timestamp = float(metric["collected_at"])
+
+        timeline.append({
+            "timestamp": timestamp,
+            "timestamp_utc": _iso(timestamp),
+            "source": "monitoring",
+            "event_type": "metric",
+            "title": f"Metric: {metric['name']}",
+            "description": (
+                f"{metric['name']} recorded "
+                f"{metric['value']} {metric['unit']}."
+            ),
+            "details": {
+                "session_id": metric["session_id"],
+                "sequence": metric["sequence"],
+                "provider": metric["provider"],
+                "name": metric["name"],
+                "value": metric["value"],
+                "unit": metric["unit"],
+            },
+        })
+
+    # Monitoring lifecycle and process events
+    for event in monitoring["monitoring_events"]:
+        timestamp = float(event["occurred_at"])
+
+        timeline.append({
+            "timestamp": timestamp,
+            "timestamp_utc": _iso(timestamp),
+            "source": "monitoring",
+            "event_type": "monitoring_event",
+            "title": f"Monitoring event: {event['kind']}",
+            "description": (
+                f"Monitoring recorded event: {event['kind']}."
+            ),
+            "details": {
+                "session_id": event["session_id"],
+                "sequence": event["sequence"],
+                "kind": event["kind"],
+                "detail": event["detail"],
+            },
+        })
+
+    # Chronological ordering with deterministic tie-breaking
+    timeline.sort(
+        key=lambda item: (
+            item["timestamp"],
+            item["source"],
+            item["event_type"],
+            item["title"],
+        )
+    )
+
+    return timeline
+
+
 def _application_process_key(
     event: dict[str, Any],
 ) -> tuple[Any, ...]:
@@ -562,6 +672,112 @@ def _recommendations(kind: str) -> list[str]:
     }
 
     return specific.get(kind, []) + common
+
+
+def _incident_assessment(
+    kind: str,
+    classification_confidence: str,
+    primary_events: list[dict[str, Any]],
+    monitoring: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a cautious, deterministic assessment from available evidence."""
+
+    structured_count = sum(
+        1
+        for event in primary_events
+        if isinstance(event.get("evidence_data"), dict)
+        and bool(event["evidence_data"])
+    )
+
+    session_count = len(monitoring.get("sessions", []))
+    metric_count = len(monitoring.get("metrics", []))
+    monitoring_event_count = len(
+        monitoring.get("monitoring_events", [])
+    )
+
+    if classification_confidence == "high":
+        classification_basis = (
+            "A directly recognized Windows event category identifies "
+            "this incident type. This confidence applies to classification, "
+            "not to the underlying cause."
+        )
+    elif classification_confidence == "moderate":
+        classification_basis = (
+            "Multiple primary Windows event records were grouped into "
+            "this incident. Their relationship is based on the configured "
+            "correlation rules."
+        )
+    else:
+        classification_basis = (
+            "The incident is based on a recognized event record without "
+            "additional primary records supporting the classification."
+        )
+
+    if (
+        structured_count == 0
+        and session_count == 0
+        and metric_count == 0
+        and monitoring_event_count == 0
+    ):
+        coverage = "limited"
+    else:
+        coverage = "partial"
+
+    root_cause_explanations = {
+        "bugcheck": (
+            "A bugcheck was reported, but the available records do not "
+            "establish which component or condition caused it."
+        ),
+        "unexpected_shutdown": (
+            "An unclean shutdown was recorded, but the available evidence "
+            "does not identify the underlying interruption."
+        ),
+        "application_crash": (
+            "An application fault was recorded. Process and exception "
+            "metadata can help identify the affected process, but do not "
+            "establish why it crashed."
+        ),
+        "application_hang": (
+            "An application hang was recorded, but the available records "
+            "do not establish why the application stopped responding."
+        ),
+        "storage_related": (
+            "Storage-related events were recorded, but the available "
+            "evidence does not establish a failed device or component."
+        ),
+        "hardware_warning": (
+            "A hardware-related warning was recorded, but the available "
+            "evidence does not establish a failed component."
+        ),
+        "display_driver_recovery": (
+            "A display driver recovery was recorded, but the available "
+            "evidence does not establish whether the underlying issue "
+            "was software, driver, or hardware related."
+        ),
+    }
+
+    return {
+        "classification": {
+            "confidence": classification_confidence,
+            "basis": classification_basis,
+        },
+        "evidence": {
+            "coverage": coverage,
+            "windows_event_count": len(primary_events),
+            "structured_evidence_count": structured_count,
+            "monitoring_session_count": session_count,
+            "metric_sample_count": metric_count,
+            "monitoring_event_count": monitoring_event_count,
+        },
+        "root_cause": {
+            "status": "not_established",
+            "explanation": root_cause_explanations.get(
+                kind,
+                "The available records identify a recognized event, "
+                "but do not establish its underlying cause.",
+            ),
+        },
+    }
 
 
 def analyze(
@@ -840,6 +1056,31 @@ def analyze(
                     "not the underlying root cause."
                 )
 
+            incident_windows_events = [
+                {
+                    key: event[key]
+                    for key in (
+                        "channel",
+                        "record_id",
+                        "provider",
+                        "event_id",
+                        "source_time",
+                        "level",
+                        "occurred_at",
+                        "category",
+                        "title",
+                        "explanation",
+                        "evidence_data",
+                    )
+                }
+                for event in cluster[:MAX_EVENTS_PER_INCIDENT]
+            ]
+
+            incident_timeline = _build_incident_timeline(
+                incident_windows_events,
+                monitoring,
+            )
+
             incidents.append({
                 "incident_id": f"INC-{index:04d}",
                 "incident_type": incident_type,
@@ -852,26 +1093,15 @@ def analyze(
                 "classification_confidence": classification_confidence,
                 "root_cause_assessment": "undetermined",
                 "root_cause_confidence": "not_established",
+                "assessment": _incident_assessment(
+                    incident_type,
+                    classification_confidence,
+                    primary_cluster,
+                    monitoring,
+                ),
                 "summary": summary,
-                "windows_events": [
-                    {
-                        key: event[key]
-                        for key in (
-                            "channel",
-                            "record_id",
-                            "provider",
-                            "event_id",
-                            "source_time",
-                            "level",
-                            "occurred_at",
-                            "category",
-                            "title",
-                            "explanation",
-                            "evidence_data",
-                        )
-                    }
-                    for event in cluster[:MAX_EVENTS_PER_INCIDENT]
-                ],
+                "windows_events": incident_windows_events,
+                "timeline": incident_timeline,
                 "monitoring_context": monitoring,
                 "evidence_notes": evidence_notes,
                 "recommendations": _recommendations(incident_type),
@@ -906,10 +1136,7 @@ def analyze(
             "until": until,
             "window_seconds": float(window_seconds),
         },
-        "recognized_event_count": sum(
-            len(incident["windows_events"])
-            for incident in incidents
-        ),
+        "recognized_event_count": len(recognized),
         "incident_count": len(incidents),
         "incidents": incidents,
         "lifecycle_timeline_count": len(lifecycle_timeline),
