@@ -11,7 +11,8 @@ $py = ".\build-env\Scripts\python.exe"
 # --uac-admin is left out on purpose: run as administrator only when you need those sensors.
 & $py -m PyInstaller --noconfirm --clean --windowed --onedir --name Ranger `
     --collect-submodules core --hidden-import wmi --hidden-import clr `
-    --add-data "libs;libs" main.py; Check
+    --add-data "libs;libs" --add-data "gui/assets;gui/assets" --icon gui/assets/icon.ico `
+    main.py; Check
 
 & $py -m pip freeze | Out-File -Encoding utf8 dist\Ranger\build-versions.txt
 Write-Host "Built dist\Ranger\Ranger.exe"

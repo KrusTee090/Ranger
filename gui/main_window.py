@@ -1,8 +1,12 @@
 """Ranger main window: navigation shell around the page layouts."""
+import ctypes
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QMainWindow,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -10,6 +14,23 @@ from . import services, theme
 from .components import label
 from .pages import PAGES
 from .worker import MonitorWorker
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def brand_logo(screen_ratio, height=34):
+    """The Ranger logo, scaled sharply for the screen's pixel density."""
+    widget = label("", "brand")
+    image = QPixmap(str(ASSETS / "logo.png"))
+    if image.isNull():  # never leave the corner empty
+        widget.setText("Ranger")
+        return widget
+    image = image.scaledToHeight(round(height * screen_ratio),
+                                 Qt.TransformationMode.SmoothTransformation)
+    image.setDevicePixelRatio(screen_ratio)
+    widget.setPixmap(image)
+    widget.setAccessibleName("Ranger")
+    return widget
 
 
 class ExportTask(QThread):
@@ -37,6 +58,11 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self.setMinimumSize(1000, 650)
         QApplication.instance().setStyleSheet(theme.STYLESHEET)
+        if sys.platform == "win32":  # otherwise the taskbar shows the Python icon
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Ranger.Monitor")
+        icon = QIcon(str(ASSETS / "icon.png"))
+        self.setWindowIcon(icon)
+        QApplication.instance().setWindowIcon(icon)
 
         root = QWidget()
         root.setObjectName("root")
@@ -51,7 +77,7 @@ class MainWindow(QMainWindow):
         nav = QHBoxLayout(bar)
         nav.setContentsMargins(20, 0, 20, 0)
         nav.setSpacing(6)
-        nav.addWidget(label("ranger", "brand"))
+        nav.addWidget(brand_logo(self.devicePixelRatioF()), 0, Qt.AlignmentFlag.AlignVCenter)
         nav.addSpacing(18)
 
         self.stack = QStackedWidget()

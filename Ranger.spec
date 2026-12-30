@@ -9,7 +9,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('libs', 'libs')],
+    datas=[('libs', 'libs'), ('gui/assets', 'gui/assets')],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -36,6 +36,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['gui/assets/icon.ico'],
 )
 coll = COLLECT(
     exe,
