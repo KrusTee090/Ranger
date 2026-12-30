@@ -9,7 +9,7 @@ $py = ".\build-env\Scripts\python.exe"
 & $py -m unittest test_gui; Check
 
 # --uac-admin is left out on purpose: run as administrator only when you need those sensors.
-& $py -m PyInstaller --noconfirm --clean --windowed --onedir --name Ranger `
+& $py -m PyInstaller --noconfirm --clean --windowed --onedir --name Ranger --uac-admin `
     --collect-submodules core --hidden-import wmi --hidden-import clr `
     --add-data "libs;libs" --add-data "gui/assets;gui/assets" --icon gui/assets/icon.ico `
     main.py; Check
